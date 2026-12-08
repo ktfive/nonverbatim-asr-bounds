@@ -234,6 +234,10 @@ def lecture_matrix(lg, e, st, keep):
     return np.array([M[g0:g0 + m].sum(axis=0) for g0, m in groups])
 
 
+BREAKDOWN = False
+DELTA_REF = (0.164,)   # largest |lambda_A - lambda_B| observed on the validation corpora (Section V)
+
+
 def pairs_for(st, keep, scheme="block", langs=None):
     res = []
     for lg, (names, common, les) in eng.items():
@@ -264,8 +268,13 @@ def pairs_for(st, keep, scheme="block", langs=None):
                 p2 = 1 if ci["CaUb"][0] > 0 else (-1 if ci["UaCb"][1] < 0 else 0)
                 sc, su = sgn(ci["CC"]), sgn(ci["UU"])
                 p3 = sc if (sc != 0 and sc == su) else 0
-                res.append({"lang": lg, "a": a, "b": b, "ci": ci, "conv": conv, "p1": p1, "p2": p2, "p3": p3, "pv": pv,
-                            "sigU": su, "sigC": sc})
+                rec = {"lang": lg, "a": a, "b": b, "ci": ci, "conv": conv, "p1": p1, "p2": p2, "p3": p3, "pv": pv,
+                       "sigU": su, "sigC": sc}
+                if BREAKDOWN:
+                    star, signs = breakdown(Ca, Ua, Cb, Ub, extra=DELTA_REF)
+                    rec["dstar"] = star
+                    rec["sign_ref"] = {str(d): signs[d] for d in DELTA_REF}
+                res.append(rec)
     return res
 
 
@@ -289,10 +298,14 @@ def holm(pr, key, alpha=0.05):
     return ok
 
 
+sys.path.insert(0, ROOT)
+from nvbounds.breakdown import breakdown  # noqa: E402
 SENS = {}
 SENS_PAIRS = {}
 for vname, st, keep in VARS:
+    BREAKDOWN = vname == "default"
     pr = pairs_for(st, keep, "block")
+    BREAKDOWN = False
     SENS[vname] = count(pr)
     SENS_PAIRS[vname] = [{k: q[k] for k in ("lang", "a", "b", "conv", "p1", "p2", "p3", "sigU", "sigC")} for q in pr]
     if vname == "default":
@@ -312,7 +325,11 @@ summ = {"pairs": len(PAIRS), "conv": sum(p["conv"] != 0 for p in PAIRS), "p3": s
         "conv_not_p3": sum(p["conv"] != 0 and p["p3"] != p["conv"] for p in PAIRS),
         "conv_reversed_U": sum(p["conv"] != 0 and p["sigU"] == -p["conv"] for p in PAIRS),
         "conv_contradict_p3": sum(p["conv"] != 0 and p["p3"] == -p["conv"] for p in PAIRS),
-        "holm": {k: holm(PAIRS, k) for k in ("conv", "p1", "p2", "p3")}}
+        "holm": {k: holm(PAIRS, k) for k in ("conv", "p1", "p2", "p3")},
+        "breakdown": {"delta_ref": DELTA_REF[0],
+                      "id_at_ref": sum(p["sign_ref"][str(DELTA_REF[0])] != 0 for p in PAIRS),
+                      "contra_conv_at_ref": sum(p["sign_ref"][str(DELTA_REF[0])] == -p["conv"] != 0 for p in PAIRS),
+                      "dstar": sorted([p["dstar"] for p in PAIRS if p["dstar"] is not None])}}
 # ---------------------------------------------------------------- FLEURS control (production model)
 ctrl = {}
 for lg in ("en", "ko", "vi", "th", "id", "ms", "es", "de", "fr"):
@@ -409,8 +426,9 @@ fig.tight_layout(pad=0.3, w_pad=0.6)
 fig.savefig(OUT + "/figs/fig_bounds.pdf")
 plt.close(fig)
 # Fig 4: identification summary
-fig, ax = plt.subplots(figsize=(3.45, 1.7))
+fig, ax = plt.subplots(figsize=(3.45, 1.95))
 lev = [("Conventional (point)", summ["conv"]), ("P3: taxonomy + common fraction", summ["p3"]),
+       ("P3 relaxed: fractions differ \u2264 %.2f" % summ["breakdown"]["delta_ref"], summ["breakdown"]["id_at_ref"]),
        ("P2: taxonomy only", summ["p2"]), ("P1: no assumption", summ["p1"])]
 ax.barh(range(len(lev)), [v for _, v in lev], 0.6, color=C1)
 for i, (_, v) in enumerate(lev):

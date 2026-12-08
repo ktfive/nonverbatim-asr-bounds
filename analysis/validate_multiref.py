@@ -17,6 +17,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nvbounds.align import align, norm_words  # noqa: E402
+from nvbounds.breakdown import breakdown, sign_at  # noqa: E402
 
 D = sys.argv[1]                                   # directory with hyp/<engine>.jsonl
 ENGS = sys.argv[2].split(",")
@@ -173,11 +174,15 @@ for ds, tag in (("e22", "e"), ("rev16", "r")):
             sc, su = sg(ci["CC"]), sg(ci["UU"])
             p3 = sc if (sc != 0 and sc == su) else 0
             d_av = res["tot"][a]["A_V"] - res["tot"][b]["A_V"]
+            dlam = abs(res["tot"][a]["lam"] - res["tot"][b]["lam"])
+            star, _ = breakdown(A["C"], A["U"], B["C"], B["U"])
+            s_obs = sign_at(A["C"], A["U"], B["C"], B["U"], dlam)
             res["pairs"].append({"a": a, "b": b, "ci": ci, "conv": conv, "p1": p1, "p2": p2, "p3": p3, "oracle_theta": sg(ci["TT"]),
-                                 "dTheta": res["tot"][a]["theta"] - res["tot"][b]["theta"], "dA_V": d_av})
+                                 "dTheta": res["tot"][a]["theta"] - res["tot"][b]["theta"], "dA_V": d_av,
+                                 "dlam": dlam, "dstar": star, "sign_at_dlam": s_obs})
     out["sets"][ds] = res
     print(ds, json.dumps(res["tot"], indent=0), flush=True)
     for p in res["pairs"]:
         print(ds, p["a"], p["b"], "conv", p["conv"], "p1", p["p1"], "p2", p["p2"], "p3", p["p3"], "oracle", p["oracle_theta"],
-              "dTheta %.4f dA_V %.4f" % (p["dTheta"], p["dA_V"]))
+              "dTheta %.4f dA_V %.4f" % (p["dTheta"], p["dA_V"]), "dlam %.3f dstar %s sign@dlam %d" % (p["dlam"], p["dstar"], p["sign_at_dlam"]))
 json.dump(out, open(OUTP, "w"), indent=1)
