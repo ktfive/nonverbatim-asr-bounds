@@ -21,14 +21,26 @@ def vertices(d):
     return [(0.0, 0.0), (1.0, 1.0), (d, 0.0), (0.0, d), (1.0, 1.0 - d), (1.0 - d, 1.0)]
 
 
-def sign_at(Ca, Ua, Cb, Ub, d, alpha=0.025):
-    """Sign of theta_A - theta_B identified under A2 and A3(d); arguments are bootstrap arrays."""
+def region_at(Ca, Ua, Cb, Ub, d, alpha=0.025):
+    """One-sided bootstrap bounds (lo, hi) of the identification region under A2 and A3(d)."""
     lo, hi = np.inf, -np.inf
     for la, lb in vertices(d):
         x = (Ua - la * (Ua - Ca)) - (Ub - lb * (Ub - Cb))
         lo = min(lo, float(np.quantile(x, alpha)))
         hi = max(hi, float(np.quantile(x, 1 - alpha)))
-    return 1 if lo > 0 else (-1 if hi < 0 else 0)
+    return lo, hi
+
+
+def sign_at(Ca, Ua, Cb, Ub, d, alpha=0.025, kappa=0.0):
+    """Sign of theta_A - theta_B identified under A2 and A3(d), allowing a rewrite differential |kappa|."""
+    lo, hi = region_at(Ca, Ua, Cb, Ub, d, alpha)
+    return 1 if lo > kappa else (-1 if hi < -kappa else 0)
+
+
+def kappa_star(lo, hi):
+    """Largest rewrite differential |kappa| at which the sign of a region [lo, hi] stays identified."""
+    m = max(lo, -hi)
+    return m if m > 0 else None
 
 
 def breakdown(Ca, Ua, Cb, Ub, grid=GRID, extra=()):

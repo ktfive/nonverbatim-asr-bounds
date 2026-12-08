@@ -12,18 +12,19 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "results")
-os.makedirs(OUT + "/figs", exist_ok=True)
 import sys
 import glob  # noqa: E402
-CNT = sys.argv[1].split(",") if len(sys.argv) > 1 else sorted(glob.glob(os.path.join(ROOT, "data", "counts", "*.json")))
+import gzip  # noqa: E402
+OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "results")   # optional output folder
+os.makedirs(OUT + "/figs", exist_ok=True)
+CNT = sys.argv[1].split(",") if len(sys.argv) > 1 and sys.argv[1] else sorted(glob.glob(os.path.join(ROOT, "data", "counts", "*.json")))
 SCREEN = json.load(open(os.path.join(ROOT, "data", "recordings.json")))
 DROP_ENG = {"omni1b", "omni1b_s1"}                      # excluded: degenerate output
 ZH_ONLY = {"dolphin_s", "dolphin_b"}                     # used for Chinese only
 B = []
 seen = set()
 for p in CNT:
-    for r in json.load(open(p)):
+    for r in json.load(gzip.open(p, "rt", encoding="utf-8") if p.endswith(".gz") else open(p, encoding="utf-8")):
         if not SCREEN.get(r["id"], {}).get("keep"):
             continue
         if r["engine"] in DROP_ENG or (r["engine"] in ZH_ONLY and r["run"] != "zh"):
@@ -236,6 +237,8 @@ def lecture_matrix(lg, e, st, keep):
 
 BREAKDOWN = False
 DELTA_REF = (0.164,)   # largest |lambda_A - lambda_B| observed on the validation corpora (Section V)
+KAPPA_REF = 0.004      # largest pooled rewrite differential |e_A - e_B|/N observed on the validation corpora (0.37 points)
+EPS_REF = 0.41         # largest pooled fabricated share of omission-class insertions observed on the validation corpora
 
 
 def pairs_for(st, keep, scheme="block", langs=None):
@@ -274,6 +277,12 @@ def pairs_for(st, keep, scheme="block", langs=None):
                     star, signs = breakdown(Ca, Ua, Cb, Ub, extra=DELTA_REF)
                     rec["dstar"] = star
                     rec["sign_ref"] = {str(d): signs[d] for d in DELTA_REF}
+                    reg = {"p1": (ci["LaUb"][0], ci["UaLb"][1]), "p2": (ci["CaUb"][0], ci["UaCb"][1]),
+                           "p3": region_at(Ca, Ua, Cb, Ub, 0.0), "p3d": region_at(Ca, Ua, Cb, Ub, DELTA_REF[0])}
+                    rec["kstar"] = {k: kappa_star(*v) for k, v in reg.items()}
+                    Cea, Ceb = (1 - EPS_REF) * Ca + EPS_REF * La, (1 - EPS_REF) * Cb + EPS_REF * Lb
+                    lo, hi = q(Cea - Ub)[0], q(Ua - Ceb)[1]
+                    rec["p2eps"] = 1 if lo > 0 else (-1 if hi < 0 else 0)
                 res.append(rec)
     return res
 
@@ -299,7 +308,7 @@ def holm(pr, key, alpha=0.05):
 
 
 sys.path.insert(0, ROOT)
-from nvbounds.breakdown import breakdown  # noqa: E402
+from nvbounds.breakdown import breakdown, kappa_star, region_at  # noqa: E402
 SENS = {}
 SENS_PAIRS = {}
 for vname, st, keep in VARS:
@@ -329,7 +338,13 @@ summ = {"pairs": len(PAIRS), "conv": sum(p["conv"] != 0 for p in PAIRS), "p3": s
         "breakdown": {"delta_ref": DELTA_REF[0],
                       "id_at_ref": sum(p["sign_ref"][str(DELTA_REF[0])] != 0 for p in PAIRS),
                       "contra_conv_at_ref": sum(p["sign_ref"][str(DELTA_REF[0])] == -p["conv"] != 0 for p in PAIRS),
-                      "dstar": sorted([p["dstar"] for p in PAIRS if p["dstar"] is not None])}}
+                      "dstar": sorted([p["dstar"] for p in PAIRS if p["dstar"] is not None])},
+        "rewrite": {"kappa_ref": KAPPA_REF,
+                    "id": {k: sum(p["kstar"][k] is not None for p in PAIRS) for k in ("p1", "p2", "p3", "p3d")},
+                    "id_at_ref": {k: sum((p["kstar"][k] or 0) > KAPPA_REF for p in PAIRS) for k in ("p1", "p2", "p3", "p3d")},
+                    "kstar_p3": sorted(round(p["kstar"]["p3"], 5) for p in PAIRS if p["kstar"]["p3"] is not None)},
+        "eps": {"eps_ref": EPS_REF, "p2eps": sum(p["p2eps"] != 0 for p in PAIRS),
+                "p2eps_contra_p2": sum(p["p2eps"] != 0 and p["p2eps"] != p["p2"] for p in PAIRS)}}
 # ---------------------------------------------------------------- FLEURS control (production model)
 ctrl = {}
 for lg in ("en", "ko", "vi", "th", "id", "ms", "es", "de", "fr"):
